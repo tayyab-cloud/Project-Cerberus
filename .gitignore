@@ -1,0 +1,20 @@
+# Ignore Python's cache files
+__pycache__/
+
+# Ignore the database file (it's runtime data, not source code)
+*.db
+
+# Ignore log files
+*.log
+
+# Ignore generated reports and debug files
+*.xlsx
+*.html
+*.png
+
+# Ignore large downloaded files
+*.zip
+*.rpm
+
+# Ignore sensitive credential files (VERY IMPORTANT)
+*.pem

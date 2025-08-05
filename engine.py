@@ -1,14 +1,16 @@
 # engine.py
-# Project Phoenix's Core Engine (Version 2.1 with JavaScript Click Fix)
+# Project Phoenix's Core Engine (Version 2.8 - Corrected Imports)
 
 import time, random, re
 from selenium import webdriver
 from selenium.webdriver.common.by import By
-from selenium.webdriver.chrome.options import Options
-from selenium.common.exceptions import NoSuchElementException, ElementClickInterceptedException
+from selenium.webdriver.chrome.options import Options # <-- YEH LINE MISSING THI, AB WAPAS DAAL DI GAYI HAI.
+from selenium.webdriver.support.ui import WebDriverWait
+from selenium.webdriver.support import expected_conditions as EC
+from selenium.common.exceptions import NoSuchElementException, ElementClickInterceptedException, TimeoutException
 from bs4 import BeautifulSoup
 import config, database_manager
-from reporter import create_excel_report # Import the reporter function
+from reporter import create_excel_report
 
 def clean_price(price_text):
     if price_text is None: return 0.0
@@ -31,8 +33,11 @@ def scrape_website(website_key, search_query):
         return
 
     chrome_options = Options()
-    chrome_options.add_argument("--start-maximized")
     chrome_options.add_argument(f"user-agent={config.HEADERS['User-Agent']}")
+    chrome_options.add_argument("--headless")
+    chrome_options.add_argument("--no-sandbox")
+    chrome_options.add_argument("--disable-dev-shm-usage")
+    chrome_options.add_argument("--window-size=1920,1080")
     
     driver = None
     try:
@@ -45,29 +50,35 @@ def scrape_website(website_key, search_query):
         for page_num in range(1, pages_to_scrape + 1):
             print(f"\n{'*'*10} Scraping Page: {page_num} {'*'*10}")
             
-            print("[ENGINE] Starting smooth scroll...")
-            total_height = int(driver.execute_script("return document.body.scrollHeight"))
-            for i in range(1, total_height, 500):
-                driver.execute_script(f"window.scrollTo(0, {i});")
-                time.sleep(random.uniform(0.5, 1.0))
-            
-            last_height = driver.execute_script("return document.body.scrollHeight")
-            patience_counter = 0
-            while patience_counter < 3:
-                driver.execute_script("window.scrollTo(0, document.body.scrollHeight);")
-                time.sleep(random.uniform(2, 4))
-                new_height = driver.execute_script("return document.body.scrollHeight")
-                if new_height == last_height: patience_counter += 1
-                else: patience_counter = 0
-                last_height = new_height
-            print("[ENGINE] All scrolling checks complete.")
+            if page_num == 1:
+                print("[ENGINE] Performing initial deep scroll for lazy loading...")
+                last_height = driver.execute_script("return document.body.scrollHeight")
+                patience_counter = 0
+                while patience_counter < 3:
+                    driver.execute_script("window.scrollTo(0, document.body.scrollHeight);")
+                    time.sleep(random.uniform(2, 4))
+                    new_height = driver.execute_script("return document.body.scrollHeight")
+                    if new_height == last_height: patience_counter += 1
+                    else: patience_counter = 0
+                    last_height = new_height
+                print("[ENGINE] Initial scroll complete.")
+
+            try:
+                print("[ENGINE] Intelligently waiting for product cards to appear...")
+                WebDriverWait(driver, 30).until(
+                    EC.presence_of_all_elements_located((By.CSS_SELECTOR, site_config['product_card']))
+                )
+                print("[ENGINE] Product cards are visible. Proceeding to scrape.")
+            except TimeoutException:
+                print("[ENGINE] Waited for 30 seconds, but no products were found. Assuming end of results.")
+                break
 
             soup = BeautifulSoup(driver.page_source, 'html.parser')
             product_cards = soup.select(site_config['product_card'])
             print(f"[ENGINE] Found {len(product_cards)} products on page {page_num}. Processing...")
             
             if not product_cards:
-                print("[ENGINE] No products found on this page. Stopping.")
+                print("[ENGINE] No products found on this page after waiting. Stopping.")
                 break
 
             for card in product_cards:
@@ -86,7 +97,6 @@ def scrape_website(website_key, search_query):
 
                     product_data = {'website': website_key, 'title': title, 'price': clean_price(price_text),'seller': seller, 'stock_info': stock_info, 'rating_count': clean_rating_count(rating_count)}
                     database_manager.save_product_data(product_data)
-                    print(f"[SAVE] Saved: {title[:60]}...") # <-- MESSAGE ADDED
                 except Exception as e:
                     print(f"[ENGINE WARNING] Could not process a card on page {page_num}. Error: {e}")
             
@@ -101,10 +111,7 @@ def scrape_website(website_key, search_query):
                     print("[ENGINE] 'Next Page' button is disabled. Reached the last available page.")
                     break
 
-                # --- THE JAVASCRIPT CLICK FIX ---
-                # This will click the button even if something is on top of it.
                 driver.execute_script("arguments[0].click();", next_page_button)
-                # --- END OF FIX ---
 
                 page_load_delay = random.uniform(3, 6)
                 print(f"[ENGINE] Navigating to page {page_num + 1}... waiting for {page_load_delay:.2f} seconds.")
@@ -126,11 +133,3 @@ def scrape_website(website_key, search_query):
         print(f"\n[ENGINE] Finished with {website_key}. Waiting for {inter_website_delay:.2f} seconds before the next task...")
         time.sleep(inter_website_delay)
 
-if __name__ == '__main__':
-    database_manager.create_database_and_table()
-    search_term = "laptop"
-    for site_key in config.CONFIG:
-        scrape_website(site_key, search_term)
-    print("\n[PHOENIX] All scraping tasks completed!")
-    print("\n--- Generating Final Report ---")
-    create_excel_report()
